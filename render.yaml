@@ -1,0 +1,34 @@
+# render.yaml — Render Blueprint
+# Defines a single web service that builds both the React frontend and
+# the Express backend, with a persistent disk for SQLite + uploaded files.
+#
+# Deploy: push this repo to GitHub → connect it in https://dashboard.render.com
+# → select "Blueprint" → Render reads this file automatically.
+
+services:
+  - type: web
+    name: archreview
+    runtime: node
+    plan: starter            # $7/mo — cheapest plan that supports persistent disks
+    region: oregon           # change if your users are elsewhere
+    buildCommand: |
+      cd client && npm install && npm run build && cd ..
+      cd server && npm install --production
+    startCommand: cd server && npx tsx src/index.ts
+    healthCheckPath: /api/health
+    autoDeploy: true         # auto-deploy on push to main branch
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DATA_DIR
+        value: /data/db
+      - key: UPLOADS_DIR
+        value: /data/uploads
+      - key: ANTHROPIC_API_KEY
+        sync: false          # prompts you to enter it in the dashboard (never committed)
+    disk:
+      name: archreview-data
+      mountPath: /data       # persistent across deploys and restarts
+      sizeGB: 1              # 1 GB is plenty; increase later if needed

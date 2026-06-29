@@ -1,0 +1,90 @@
+CloudVault Storage Platform — Architecture Overview
+
+1. SYSTEM OVERVIEW
+CloudVault is a multi-tenant SaaS document storage and collaboration platform.
+The platform consists of three logical tiers:
+- Presentation tier: React-based web application served via CDN (CloudFront)
+- Application tier: containerized microservices (Node.js) running on AWS ECS Fargate,
+  fronted by an Application Load Balancer
+- Data tier: PostgreSQL (Amazon RDS, Multi-AZ) for metadata, and S3 for object storage
+
+Trust boundaries: The public internet boundary sits at the ALB / API Gateway. All
+internal service-to-service traffic occurs within a private VPC subnet that is not
+internet-routable. A separate trust boundary exists between the application tier and
+the data tier, enforced via security groups restricting database access to the
+application tier's security group only.
+
+2. DATA FLOW
+- Customer documents are uploaded via HTTPS through the web app to an API Gateway
+  endpoint, which streams the file to S3 (encrypted at rest with AWS KMS, customer-
+  managed keys available on Enterprise tier).
+- Metadata (filename, owner, sharing permissions, audit events) is written to
+  PostgreSQL in the same request.
+- Cross-border data flow: customer data is stored in the region selected at
+  account creation (us-east-1, eu-west-1, or ap-southeast-1). Data does not
+  replicate across regions except for encrypted backups, which remain within
+  the same AWS partition.
+
+3. NETWORK ARCHITECTURE
+- Production and staging environments run in fully separate AWS accounts (not just
+  separate VPCs) to provide hard isolation.
+- Within the production VPC: public subnets host only the ALB and NAT gateways.
+  Application containers and the RDS instance run in private subnets with no direct
+  route to the internet.
+- A bastion host (accessible only via AWS SSM Session Manager, no open SSH ports) is
+  used for the rare cases of manual DB inspection.
+
+4. INTEGRATION ARCHITECTURE
+- Primary integration surface is a REST API (documented via OpenAPI 3.0).
+- Authentication for API access uses OAuth 2.0 client credentials grant, with
+  short-lived JWTs (15 minute expiry) signed with RS256.
+- A legacy SFTP integration is available for Enterprise customers doing bulk
+  document ingestion; this connects to a dedicated SFTP gateway service that
+  writes ingested files into the same S3 + Postgres pipeline as the API path.
+- Webhooks are available for event notification (document.created, document.shared,
+  document.deleted), delivered over HTTPS with HMAC-SHA256 request signing.
+
+5. IDENTITY & ACCESS ARCHITECTURE
+- Customer-facing authentication supports SAML 2.0 and OIDC federation with
+  customer IdPs (Okta, Azure AD, Google Workspace are explicitly tested).
+- Native username/password login supports optional TOTP-based MFA.
+- Internal administrative access to the AWS environment uses AWS IAM Identity
+  Center (SSO) with mandatory MFA; no IAM users with long-lived access keys exist
+  in the production account.
+- Role separation: application-level roles (Owner, Editor, Viewer, Admin) are
+  enforced at the API layer; infrastructure-level access uses least-privilege IAM
+  roles scoped per microservice.
+
+6. RESILIENCE & AVAILABILITY
+- RDS Postgres runs in Multi-AZ configuration with automated failover (typically
+  under 60 seconds).
+- ECS Fargate services run a minimum of 3 tasks across 3 Availability Zones.
+- S3 storage uses standard S3 durability (11 nines) with versioning enabled.
+- Backups: automated RDS snapshots every 6 hours, retained 35 days. Cross-region
+  backup replication is NOT currently implemented (single-region backup only).
+- No documented multi-region failover/DR architecture exists today for a full
+  regional outage scenario; this is on the product roadmap for next year but not
+  yet built.
+
+7. HOSTING & INFRASTRUCTURE
+- Fully cloud-hosted on AWS; no on-premises components.
+- Infrastructure is multi-tenant at the compute and database layer (shared ECS
+  clusters and shared RDS instances per region, with tenant isolation enforced via
+  row-level security policies in Postgres and S3 prefix-based access controls).
+  Enterprise customers may request a dedicated RDS instance at additional cost.
+- Sub-processors: AWS (infrastructure), Twilio (SMS for MFA delivery only),
+  SendGrid (transactional email only). No sub-processor has direct access to
+  customer document content.
+
+8. ENCRYPTION ARCHITECTURE
+- Encryption in transit: TLS 1.2+ enforced on all public endpoints (ALB security
+  policy ELBSecurityPolicy-TLS13-1-2-2021-06); internal service-to-service traffic
+  within the VPC is also TLS-encrypted via service mesh (AWS App Mesh).
+- Encryption at rest: S3 server-side encryption with AWS KMS (SSE-KMS) for all
+  object storage; RDS storage encryption enabled using AWS KMS; EBS volumes for
+  any stateful containers are encrypted by default.
+- Customer-managed KMS keys (BYOK) are available on the Enterprise tier only.
+
+[Document ends. This description was prepared by the vendor's solutions engineering
+team for review purposes and reflects the production architecture as of the most
+recent quarterly architecture review.]

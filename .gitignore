@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+uploads/
+server/sample-exports/
+*.sqlite3
+.env
+.DS_Store
